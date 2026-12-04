@@ -1,0 +1,79 @@
+# DTUCloudRelay —— 单机部署编排（host 网络模式）
+#
+# 与 docker-compose.yml 的唯一区别是**网络模式**，其余（镜像、具名卷、日志轮转、
+# 停止信号）完全一致。什么时候该用这一份：
+#
+#   * 你想在 Web 配置页改端口、并且**真的生效**
+#   * 你要用 local_allow_ips 白名单，且希望它看到真实客户端 IP
+#
+# 为什么默认那份做不到：Docker 的端口映射在**容器创建时**就固定了。默认模式下
+# 改容器内监听不会重写宿主机的 iptables 规则 —— 容器内真的换了端口，现场 DTU
+# 却拿到 Connection refused（这是机制，代码改不了）。host 模式下容器**直接使用
+# 宿主机的网络栈**，没有 NAT、没有映射，容器内监听什么端口，宿主机就在听什么端口。
+#
+# 代价，用之前先想清楚：
+#   * **仅 Linux**。Docker Desktop for Mac/Windows 的 host 模式不可靠
+#     （跑在一个 Linux VM 里，host 指的是那台 VM，不是你的 Mac/Windows）。
+#   * **端口不再隔离**。9000 / 9001 / 9090 直接占用宿主机端口，别的进程用不了，
+#     而且这份文件里的 `ports:` 段必须删掉（host 模式下它会被忽略，留着只会误导）。
+#   * 防火墙规则直接作用于这三个端口，不再经过 docker-proxy。
+#
+#   docker compose -f docker-compose.host.yml up -d --build
+#   docker compose -f docker-compose.host.yml logs -f
+#   docker compose -f docker-compose.host.yml down
+
+name: dtu-relay
+
+services:
+  relay:
+    build: .
+    # 与 app/__init__.py 的 __version__ 保持一致
+    image: dtu-cloud-relay:1.3.1
+    container_name: dtu-relay
+    restart: unless-stopped
+
+    # 直接使用宿主机网络栈：容器内监听 = 宿主机监听，改端口立即生效。
+    # 注意 **不能再写 ports:** —— host 模式下端口映射无意义，Docker 会忽略它。
+    network_mode: host
+
+    volumes:
+      # 与默认 compose 一致：库、WAL、日志都在具名卷里，容器重建不丢。
+      - relay-data:/app/data
+
+    environment:
+      TZ: Asia/Shanghai
+
+      # ---- 端口（host 模式下改这里**立即生效**，不用重建容器）----
+      # 但注意 DTURELAY_* 只在**空库**时生效（优先级：数据库 > 环境变量 > 默认值）。
+      # 库建好之后改端口请走 Web 配置页 —— host 模式下那是真的生效。
+      # 首次部署就用这三个变量把端口定好，之后在页面上改。
+      DTURELAY_DTU_LISTEN_PORT: ${DTURELAY_DTU_LISTEN_PORT:-10067}
+      DTURELAY_LOCAL_LISTEN_PORT: ${DTURELAY_LOCAL_LISTEN_PORT:-10080}
+      DTURELAY_WEB_PORT: ${DTURELAY_WEB_PORT:-9090}
+
+      DTURELAY_REGISTER_MODE: imei     # 不用默认的 auto，理由见 README「云端要配对的三项」
+      DTURELAY_ID_MODE: imei
+      # 公网部署建议同时设 DTURELAY_DTU_ALLOW_IDS=<你的IMEI>，挡掉端口扫描器。
+      # 但必须**先确认注册包格式**（先让 DTU 连上一次、在设备页看到 15 位 IMEI），
+      # 因为标识名单非空时"识别不出注册包"的连接会被直接拒绝 —— 详见 README 安全一节。
+      # DTURELAY_DTU_ALLOW_IDS: ""
+      # host 模式下 local_allow_ips 是**真的能用**的：看到的源 IP 就是真实客户端 IP，
+      # 不再是 Docker 网关地址（172.20.0.1）。但仍建议用防火墙限制 9001 入站。
+      # DTURELAY_LOCAL_ALLOW_IPS: ""
+
+      # 公网部署务必改掉。默认值是 admin / 123456 —— 出厂就带凭据（D24），
+      # 空库首次启动即为**启用认证**，而不是改动前的免认证。
+      # 但 123456 是公开的，它只挡得住自动扫描器：装完请立刻在配置页改掉。
+      DTURELAY_WEB_USERNAME: ${DTURELAY_WEB_USERNAME:-admin}
+      DTURELAY_WEB_PASSWORD: ${DTURELAY_WEB_PASSWORD:-123456}
+
+    stop_grace_period: 30s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  relay-data:

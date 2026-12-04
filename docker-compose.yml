@@ -1,0 +1,77 @@
+# DTUCloudRelay —— 单机部署编排
+#
+#   docker compose up -d --build     构建并启动
+#   docker compose ps                看状态（等 STATUS 变成 healthy）
+#   docker compose logs -f           看日志（等同直接跑 run.py 的 stdout）
+#   docker compose down              停止，数据保留在具名卷里
+#   docker compose down -v           停止并删库 —— 设备/日志/配置全部清空
+#
+# 想在 Web 配置页改端口并**真的生效**？这一份做不到（Docker 的端口映射在容器
+# 创建时就固定了，改容器内监听不会重写宿主机规则）。改用：
+#     docker compose -f docker-compose.host.yml up -d --build
+# 详见 README「端口配置：容器里改一半不算改」。
+
+name: dtu-relay
+
+services:
+  relay:
+    build: .
+    # 与 app/__init__.py 的 __version__ 保持一致
+    image: dtu-cloud-relay:1.3.1
+    container_name: dtu-relay
+    restart: unless-stopped
+
+    ports:
+      # DTU 采集接口 —— 必须对公网开放，现场 DTU 主动连这里
+      - "10067:10067"
+      # DTU 本地接口 —— 建议配合 local_allow_ips 白名单，别裸奔在公网
+      - "10080:10080"
+      # Web 管理后台 —— 仅对办公网段开放，且务必设 web_username / web_password
+      - "9090:9090"
+
+    volumes:
+      # 具名卷：SQLite 库、WAL、日志都在这里，容器重建不丢。
+      # 首次挂载会自动继承镜像里 /app/data 的属主（relay:relay），开箱即用。
+      #
+      # 想直接看到库文件（备份、拷出来分析）就换成 bind mount：./data:/app/data
+      # —— 但那需要先在宿主机 chown -R 10001:10001 ./data，否则容器写不进去。
+      - relay-data:/app/data
+
+    environment:
+      TZ: Asia/Shanghai
+
+      # ---- DTURELAY_* 只在数据库里还没有对应配置项时生效 ----
+      # 优先级是「数据库 > 环境变量 > 代码默认值」（app/config.py）。一旦在 Web
+      # 配置页改过某一项，它就被写进库，此后环境变量对它不再起作用。
+      # 首次部署（空库）时这里是省事的入口，之后要么在页面上改、要么 down -v 清库重来。
+      # ---- 端口（首次部署就定好，之后在页面上改）----
+      DTURELAY_DTU_LISTEN_PORT: 10067
+      DTURELAY_LOCAL_LISTEN_PORT: 10080
+      # web_port 默认 9090，不需额外设
+
+      DTURELAY_REGISTER_MODE: imei     # 不用默认的 auto，理由见 README「云端要配对的三项」
+      # 公网部署建议同时设 DTURELAY_DTU_ALLOW_IDS=<你的IMEI>，挡掉端口扫描器。
+      # 但必须**先确认注册包格式**（先让 DTU 连上一次、在设备页看到 15 位 IMEI），
+      # 因为标识名单非空时"识别不出注册包"的连接会被直接拒绝 —— 详见 README 安全一节。
+      # DTURELAY_DTU_ALLOW_IDS: ""
+      DTURELAY_ID_MODE: imei
+      # 公网部署务必改掉。默认值是 admin / 123456 —— 出厂就带凭据（D24），
+      # 空库首次启动即为**启用认证**，而不是改动前的免认证。
+      # 但 123456 是公开的，它只挡得住自动扫描器：装完请立刻在配置页改掉，
+      # 或在这里用 .env 覆盖（注意 DTURELAY_* 只在空库时生效）。
+      DTURELAY_WEB_USERNAME: ${DTURELAY_WEB_USERNAME:-admin}
+      DTURELAY_WEB_PASSWORD: ${DTURELAY_WEB_PASSWORD:-123456}
+
+    # 给 SIGTERM 留足时间：uvicorn 收到后要走 relay.stop() → db.flush() →
+    # db.close()，WAL 大时这几步不该被打断。默认的 10 秒偏紧。
+    stop_grace_period: 30s
+
+    # 7×24 常驻必备：不加轮转，json-file 日志迟早把宿主机磁盘写满
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  relay-data:

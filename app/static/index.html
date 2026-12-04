@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DTU 云端透传管理后台</title>
+<!-- Bootstrap 必须走本地副本：公网 CDN 在工业内网/云服务器上拉不到，
+     而 CSS 拉不到时页面完全没有样式、标签页也切不了（JS 同样来自 CDN）。 -->
+<link href="/static/vendor/bootstrap.min.css" rel="stylesheet">
+<link href="/static/style.css" rel="stylesheet">
+</head>
+<body class="bg-body-tertiary">
+
+<nav class="navbar navbar-dark bg-dark px-3">
+  <span class="navbar-brand mb-0 h1">DTU 云端双向透传</span>
+  <div class="d-flex align-items-center gap-3">
+    <small class="text-secondary" id="listenerInfo">—</small>
+    <span class="badge bg-secondary" id="statusBadge">连接中…</span>
+    <button type="button" class="btn btn-sm btn-outline-light d-none" id="logoutBtn">退出登录</button>
+  </div>
+</nav>
+
+<ul class="nav nav-tabs px-3 pt-2 bg-body" id="mainTab" role="tablist">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-overview" type="button">系统总览</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-devices" type="button">
+      DTU 设备状态 <span class="badge rounded-pill text-bg-secondary" id="onlineBadge">0</span>
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-logs" type="button">实时日志</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-config" type="button">系统配置</button>
+  </li>
+</ul>
+
+<div class="tab-content p-3">
+
+  <!-- ============================ 系统总览 ============================ -->
+  <div class="tab-pane fade show active" id="tab-overview">
+    <div class="row g-3">
+      <div class="col-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+          <div class="text-secondary small">运行状态</div>
+          <div class="fs-4" id="ovStatus">—</div>
+        </div></div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+          <div class="text-secondary small">在线设备数</div>
+          <div class="fs-4"><span id="ovOnline">0</span> <span class="fs-6 text-secondary">/ <span id="ovTotal">0</span> 台</span></div>
+        </div></div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+          <div class="text-secondary small">已配对透传</div>
+          <div class="fs-4"><span id="ovBound">0</span> <span class="fs-6 text-secondary">对</span></div>
+        </div></div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+          <div class="text-secondary small">运行时长</div>
+          <div class="fs-4 font-monospace" id="ovUptime">—</div>
+        </div></div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">监听端口</h6>
+          <dl class="row mb-0">
+            <dt class="col-4">DTU 接入</dt><dd class="col-8 font-monospace" id="ovDtuListen">—</dd>
+            <dt class="col-4">本地开发机接入</dt><dd class="col-8 font-monospace" id="ovLocalListen">—</dd>
+            <dt class="col-4">Web 管理</dt><dd class="col-8 font-monospace" id="ovWebListen">—</dd>
+          </dl>
+        </div></div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">累计流量（全生命周期）</h6>
+          <dl class="row mb-0">
+            <dt class="col-4">DTU → 本地</dt><dd class="col-8 font-monospace text-primary" id="ovRx">0 B</dd>
+            <dt class="col-4">本地 → DTU</dt><dd class="col-8 font-monospace text-success" id="ovTx">0 B</dd>
+            <dt class="col-4">累计接入次数</dt><dd class="col-8 font-monospace" id="ovConnects">0</dd>
+            <dt class="col-4">被拒接入</dt><dd class="col-8 font-monospace" id="ovRejected">0</dd>
+          </dl>
+        </div></div>
+      </div>
+    </div>
+    <p class="text-secondary small mt-3 mb-0">
+      提示：本工具只做原始二进制透传，不解析、不修改任何报文。所有 Modbus / 私有协议解析请在本地客户端完成。
+    </p>
+  </div>
+
+  <!-- ============================ 设备状态 ============================ -->
+  <div class="tab-pane fade" id="tab-devices">
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <input class="form-control form-control-sm" style="max-width:260px" id="devSearch" placeholder="搜索设备标识 / 备注名 / IP">
+      <select class="form-select form-select-sm" style="max-width:150px" id="devFilter">
+        <option value="all">全部状态</option>
+        <option value="online">仅在线</option>
+        <option value="offline">仅离线</option>
+      </select>
+      <select class="form-select form-select-sm" style="max-width:150px" id="devRegFilter">
+        <option value="all">全部登记状态</option>
+        <option value="registered">仅已登记</option>
+        <option value="unregistered">仅未登记</option>
+      </select>
+      <select class="form-select form-select-sm" style="max-width:150px" id="devGroupFilter">
+        <option value="all">全部分组</option>
+        <option value="none">仅未分组</option>
+      </select>
+      <button class="btn btn-sm btn-outline-secondary" id="devRefresh">刷新</button>
+      <button class="btn btn-sm btn-outline-danger" id="devPurgeSelected" disabled>删除选中</button>
+      <button class="btn btn-sm btn-outline-secondary" id="devGroupSelected" disabled
+              title="把勾选的设备划入某个分组，或移出分组">设置分组</button>
+      <button class="btn btn-sm btn-outline-secondary" id="devCleanJunk"
+              title="按「离线且未登记」自动勾选（与命令行工具 purge_scan_junk.py 同一判据），只勾选当前筛选可见的行">清理垃圾行</button>
+      <button class="btn btn-sm btn-outline-secondary" id="devManageGroups"
+              title="新建 / 改名 / 删除分组">分组管理</button>
+      <button class="btn btn-sm btn-primary ms-auto" id="devAddRegistry">＋ 添加设备</button>
+      <span class="text-secondary small align-self-center" id="devUpdated">—</span>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-middle bg-body">
+        <thead class="table-light">
+          <tr>
+            <th class="text-center" style="width:2.5rem">
+              <input class="form-check-input m-0" type="checkbox" id="devSelectAll"
+                     title="全选 / 取消全选（在线设备的勾选框不可选）">
+            </th>
+            <th>登记</th><th>设备标识</th><th>备注名</th><th>分组</th><th>状态</th><th>接入 IP</th>
+            <th>上线时间</th><th>最后通信</th><th class="text-end">累计接收</th>
+            <th class="text-end">累计发送</th><th class="text-center">重连</th>
+            <th>配对</th><th>下线原因</th><th class="text-center">操作</th>
+          </tr>
+        </thead>
+        <tbody id="devBody">
+          <tr><td colspan="15" class="text-center text-secondary py-4" id="devEmpty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ======================= 台账登记弹窗（D15） ======================= -->
+  <div class="modal fade" id="regModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="regModalTitle">登记设备</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-secondary small">
+            台账只是「设备标识 → 备注名」的登记表，<strong>不含任何设备语义，也不阻断连接</strong> ——
+            未登记的设备照常上线、照常透传，只是标灰而已。
+          </div>
+          <div class="mb-3">
+            <label class="form-label">设备标识 <span class="text-danger">*</span></label>
+            <input class="form-control font-monospace" id="regKey" placeholder="IMEI，如 861234567890123">
+            <div class="form-text" id="regKeyHint">必须与设备页「设备标识」列完全一致。</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">备注名</label>
+            <input class="form-control" id="regAlias" placeholder="如：1号泵房">
+          </div>
+          <div class="mb-0">
+            <label class="form-label">备注</label>
+            <textarea class="form-control" id="regNote" rows="2" placeholder="选填"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <span class="me-auto small text-danger" id="regError"></span>
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+          <button type="button" class="btn btn-primary" id="regSave">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 选择分组弹窗（D25） =======================
+       行内徽标（单台）与工具栏「设置分组」（多台）共用这一个弹窗 ——
+       语义完全一样，只是作用对象不同。 -->
+  <div class="modal fade" id="grpPickModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">设置分组</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-secondary small">
+            分组只是**归类**，<strong>不影响连接、不影响透传、也不影响 BIND</strong> ——
+            和台账一样是纯粹的标记。一台设备最多属于一个分组。
+          </div>
+          <div class="mb-0">
+            <label class="form-label">归入分组</label>
+            <select class="form-select" id="grpPickSelect"></select>
+            <div class="form-text" id="grpPickHint">选「（未分组）」即把设备移出当前分组。</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <span class="me-auto small text-danger" id="grpPickError"></span>
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+          <button type="button" class="btn btn-primary" id="grpPickSave">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 分组管理弹窗（D25） =======================
+       新建 / 改名 / 删除分组。删除只把成员置回「未分组」，不删设备。 -->
+  <div class="modal fade" id="grpManageModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">分组管理</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-secondary small">
+            删除分组时，组内设备会**回到「未分组」** —— 设备记录、台账登记、日志都不会动。
+          </div>
+          <div class="table-responsive mb-3">
+            <table class="table table-sm align-middle">
+              <thead class="table-light">
+                <tr><th>分组名称</th><th>备注</th><th class="text-center">设备数</th>
+                    <th>创建时间</th><th class="text-center">操作</th></tr>
+              </thead>
+              <tbody id="grpBody">
+                <tr><td colspan="5" class="text-center text-secondary py-3" id="grpEmpty">加载中…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <hr>
+          <h6 class="mb-3">新建分组</h6>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-5">
+              <label class="form-label">分组名称 <span class="text-danger">*</span></label>
+              <input class="form-control" id="grpNewName" placeholder="如：1号泵房">
+            </div>
+            <div class="col-md-5">
+              <label class="form-label">备注</label>
+              <input class="form-control" id="grpNewNote" placeholder="选填">
+            </div>
+            <div class="col-md-2">
+              <button type="button" class="btn btn-primary w-100" id="grpNewSave">新建</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <span class="me-auto small text-danger" id="grpManageError"></span>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ 实时日志 ============================ -->
+  <div class="tab-pane fade" id="tab-logs">
+    <div class="d-flex flex-wrap gap-2 mb-2">
+      <select class="form-select form-select-sm" style="max-width:130px" id="logLevel">
+        <option value="">全部级别</option>
+        <option value="DEBUG">DEBUG</option>
+        <option value="INFO">INFO</option>
+        <option value="WARN">WARN</option>
+        <option value="ERROR">ERROR</option>
+      </select>
+      <select class="form-select form-select-sm" style="max-width:150px" id="logCategory">
+        <option value="">全部分类</option>
+        <option value="CONNECT">CONNECT</option>
+        <option value="DISCONNECT">DISCONNECT</option>
+        <option value="BIND">BIND</option>
+        <option value="ERROR">ERROR</option>
+        <option value="SYSTEM">SYSTEM</option>
+      </select>
+      <input class="form-control form-control-sm" style="max-width:200px" id="logDevice" placeholder="按设备标识过滤">
+      <button class="btn btn-sm btn-outline-secondary" id="logPause">暂停</button>
+      <button class="btn btn-sm btn-outline-secondary" id="logClear">清屏</button>
+      <span class="ms-auto text-secondary small align-self-center">
+        已显示 <span id="logCount">0</span> 条 · <span id="logState">实时接收中</span>
+      </span>
+    </div>
+    <div id="logView" class="log-view"></div>
+    <button class="btn btn-sm btn-primary position-fixed bottom-0 end-0 m-4 d-none" id="logScrollBtn">↓ 回到最新</button>
+  </div>
+
+  <!-- ============================ 系统配置 ============================ -->
+  <div class="tab-pane fade" id="tab-config">
+    <div class="alert d-none" id="cfgAlert" role="alert"></div>
+
+    <form id="cfgForm" class="row g-4" autocomplete="off">
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">监听配置</h6>
+          <!-- 容器里改端口只生效一半（D22）。由 app.js 按 /api/overview 的
+               in_container 字段填充 —— 裸机部署时这里保持为空，不打扰用户。 -->
+          <div id="containerHint"></div>
+          <!-- 仍在使用出厂默认口令（D24）。由 app.js 按 /api/overview 的
+               default_credentials 字段填充 —— 改过密码后这里就空了。 -->
+          <div id="defaultCredHint"></div>
+          <div class="row g-3">
+            <div class="col-8">
+              <label class="form-label">DTU 监听地址</label>
+              <input class="form-control" data-key="dtu_listen_host" data-type="str">
+            </div>
+            <div class="col-4">
+              <label class="form-label">DTU 接入端口 <span class="badge text-bg-warning reload-badge">重建监听</span></label>
+              <input type="number" class="form-control" data-key="dtu_listen_port" data-type="int">
+            </div>
+            <div class="col-8">
+              <label class="form-label">本地开发机监听地址</label>
+              <input class="form-control" data-key="local_listen_host" data-type="str">
+            </div>
+            <div class="col-4">
+              <label class="form-label">本地接入端口 <span class="badge text-bg-warning reload-badge">重建监听</span></label>
+              <input type="number" class="form-control" data-key="local_listen_port" data-type="int">
+            </div>
+            <div class="col-12">
+              <label class="form-label">本地接入白名单</label>
+              <input class="form-control" data-key="local_allow_ips" data-type="str" placeholder="空 = 不限制；多个用英文逗号分隔">
+              <div class="form-text">限制哪些 IP 可以连接「本地接入端口」，建议公网部署时填写。</div>
+            </div>
+            <div class="col-12">
+              <label class="form-label">DTU 接入标识白名单 <span class="badge text-bg-warning">准入</span></label>
+              <input class="form-control" data-key="dtu_allow_ids" data-type="str" placeholder="空 = 不限制；多个用英文逗号分隔，如 867935000000001,867935000000002">
+              <div class="form-text">
+                <strong>公网部署强烈建议填。</strong>9000 端口会被扫描器扫到，不填的话任何连上来的
+                TCP 都会在设备页占一行。这里填 IMEI，扫描器永远发不出合法 IMEI，一次性挡干净。<br>
+                分隔符用半角或全角逗号都行（顿号也可以），保存时会统一归一化。<br>
+                <span class="text-warning">注意：白名单只挡新连接，<strong>不会清理已经落库的历史垃圾行</strong>
+                —— 那些行要单独删，见 README「三个容易踩的坑」。</span>
+              </div>
+            </div>
+            <div class="col-12">
+              <label class="form-label">DTU 接入 IP 白名单</label>
+              <input class="form-control" data-key="dtu_allow_ips" data-type="str" placeholder="空 = 不限制；多个用英文逗号分隔">
+              <div class="form-text">
+                只在 DTU 出口 IP <strong>固定</strong>（专线 / 固定 IP 卡）时才用。4G 是运营商私网 NAT，
+                出口 IP 会漂移且被大量设备共用，填了容易误伤真设备 —— 优先用上面那项。
+              </div>
+            </div>
+            <div class="alert alert-secondary small mb-0 mt-3">
+              <strong>开白名单之前先确认注册包格式。</strong>标识白名单非空时，
+              <strong>识别不出注册包的连接会被直接拒绝</strong>（拿不到 IMEI 就没法核对身份）。
+              这牺牲了"识别失败也放行"的容错：如果真 DTU 的注册包格式和「注册包识别模式」对不上，
+              它会被挡在门外，表现为「DTU 死活连不上」。所以<strong>先让 DTU 正常连上一次、
+              在设备页看到 15 位 IMEI，再把 IMEI 填进这里</strong>。
+              若已经填了却连不上，看日志里有没有「DTU 接入被标识白名单拒绝」。
+            </div>
+          </div>
+        </div></div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">设备识别</h6>
+          <div class="mb-3">
+            <label class="form-label">设备识别模式</label>
+            <!-- value 必须与 config.py 的 _enum 取值一致（一律小写） -->
+            <select class="form-select" data-key="id_mode" data-type="str">
+              <option value="imei">按注册包 IMEI 识别（推荐，DTU 建连时上送）</option>
+              <option value="ip">按源 IP 识别（DTU 不发送注册包时用）</option>
+              <option value="ip:port">按源 IP + 源端口识别（严格，但每次重连都会被视为新设备）</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">注册包识别模式</label>
+            <select class="form-select" data-key="register_mode" data-type="str">
+              <option value="auto">自动：裸 IMEI，后面若紧跟换行则一并吃掉（默认）</option>
+              <option value="line">文本行：&lt;ID&gt; 换行（正文必须是可打印 ASCII）</option>
+              <option value="imei">裸 IMEI：只吃 14~16 位数字，绝不吃换行</option>
+              <option value="none">不识别注册包（注册包会原样透传给您）</option>
+            </select>
+          </div>
+          <div class="row g-3">
+            <div class="col-6">
+              <label class="form-label">等待注册包超时（毫秒）</label>
+              <input type="number" class="form-control" data-key="register_timeout_ms" data-type="int">
+              <div class="form-text">100 ~ 30000。超时后按普通数据放行。</div>
+            </div>
+            <div class="col-6">
+              <label class="form-label">注册包长度上限（字节）</label>
+              <input type="number" class="form-control" data-key="register_max_bytes" data-type="int">
+              <div class="form-text">8 ~ 4096。超过即判定不是注册包。</div>
+            </div>
+          </div>
+          <div class="alert alert-secondary small mb-0 mt-3">
+            注册包是 DTU 建连时上送的一小段内容（通常是 IMEI），云端只消费一次、
+            只用于认出这台设备，识别失败时**一个字节都不会吞**，全部照原样透传。<br>
+            修改识别模式会影响后续新连接，不影响已在线设备。<br>
+            <span class="text-warning">模式选错会让识别失败（回落源 IP），并在日志里留下 WARN 与原始十六进制 —— 照日志里的字节改成对应模式即可。</span>
+          </div>
+        </div></div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">报文监测</h6>
+          <div class="row g-3">
+            <div class="col-12">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" data-key="monitor_enabled" data-type="bool" id="cfgMonitorEnabled">
+                <label class="form-check-label" for="cfgMonitorEnabled">启用未绑定期报文监测</label>
+              </div>
+              <div class="form-text">关掉后设备页不再展示任何报文内容（公网部署时的安全阀）。</div>
+            </div>
+            <div class="col-12">
+              <label class="form-label">每设备环形缓冲大小（KB）</label>
+              <input type="number" class="form-control" data-key="monitor_buffer_kb" data-type="int">
+              <div class="form-text">1 ~ 1024。定长、满了覆盖最旧的，不随运行时长增长。</div>
+            </div>
+          </div>
+          <div class="alert alert-secondary small mb-0 mt-3">
+            只抓<strong>设备尚未被本地端绑定</strong>期间收到的原始字节，纯内存、<strong>不落库</strong>，
+            一旦配对建立立即停止抓取。<br>
+            十六进制展示<strong>不是协议解析</strong> —— 不标功能码、不切帧、不解释任何字段。
+            它只回答一个问题：这台新 DTU 上电后到底有没有在发数据。
+          </div>
+        </div></div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">日志设置</h6>
+          <div class="row g-3">
+            <div class="col-12">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" data-key="log_enabled" data-type="bool" id="cfgLogEnabled">
+                <label class="form-check-label" for="cfgLogEnabled">启用日志落库</label>
+              </div>
+              <div class="form-text">关闭后只保留 ERROR 级别的实时推送，不再写入数据库。</div>
+            </div>
+            <div class="col-6">
+              <label class="form-label">日志级别</label>
+              <!-- value 必须小写：_enum 类型的配置一律以小写存储（见 docs/DESIGN.md §8.1） -->
+              <select class="form-select" data-key="log_level" data-type="str">
+                <option value="debug">DEBUG</option>
+                <option value="info">INFO</option>
+                <option value="warn">WARN</option>
+                <option value="error">ERROR</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label">日志保留天数</label>
+              <input type="number" class="form-control" data-key="log_retention_days" data-type="int">
+              <div class="form-text">0 表示永久保留。</div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="card h-100"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">转发调优</h6>
+          <div class="row g-3">
+            <div class="col-12">
+              <label class="form-label">单次读取缓冲大小（字节）</label>
+              <input type="number" class="form-control" data-key="buffer_size" data-type="int">
+              <div class="form-text">1024 ~ 1048576。小包高频场景保持 65536 即可。</div>
+            </div>
+            <div class="col-12">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" data-key="tcp_nodelay" data-type="bool" id="cfgNoDelay">
+                <label class="form-check-label" for="cfgNoDelay">启用 TCP_NODELAY（禁用 Nagle 算法，降低小包延迟）</label>
+              </div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+
+      <div class="col-12">
+        <div class="card"><div class="card-body">
+          <h6 class="card-subtitle mb-3 text-secondary">Web 管理</h6>
+          <div class="row g-3">
+            <div class="col-12 col-lg-3">
+              <label class="form-label">监听地址 <span class="badge text-bg-danger reload-badge">需重启</span></label>
+              <input class="form-control" data-key="web_host" data-type="str">
+            </div>
+            <div class="col-12 col-lg-3">
+              <label class="form-label">管理端口 <span class="badge text-bg-danger reload-badge">需重启</span></label>
+              <input type="number" class="form-control" data-key="web_port" data-type="int">
+            </div>
+            <div class="col-12 col-lg-3">
+              <label class="form-label">登录用户名</label>
+              <input class="form-control" data-key="web_username" data-type="str" placeholder="留空 = 免认证">
+              <div class="form-text"><strong>认证的开关看这一项</strong>：它非空才启用登录。</div>
+            </div>
+            <div class="col-12 col-lg-3">
+              <label class="form-label">登录密码</label>
+              <input type="password" class="form-control" data-key="web_password" data-type="str" placeholder="留空 = 免认证">
+              <div class="form-text">必须与用户名<strong>一起填</strong>；只填密码不生效。</div>
+            </div>
+          </div>
+          <div class="alert alert-warning small mt-3 mb-0">
+            <strong>安全提示：</strong>管理端口暴露公网时<strong>务必</strong>设置用户名与密码，否则任何人都能查看设备 IP 与日志。<br>
+            两项必须<strong>同时填</strong>：判定是否启用认证只看「登录用户名」，所以
+            <strong>只填密码是无效的</strong> —— 保存时会直接报错拦住你，不会让你误以为已经设上了。
+          </div>
+        </div></div>
+      </div>
+
+      <div class="col-12 d-flex gap-2">
+        <button type="submit" class="btn btn-primary" id="cfgSave">保存配置</button>
+        <button type="button" class="btn btn-outline-secondary" id="cfgReload">放弃修改</button>
+        <span class="align-self-center text-secondary small" id="cfgState"></span>
+      </div>
+    </form>
+  </div>
+
+  <!-- ====================== 报文监测弹窗（D16） ====================== -->
+  <div class="modal fade" id="monModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">
+            报文监测 <span class="font-monospace fs-6" id="monKey"></span>
+            <span class="text-secondary fs-6" id="monAlias"></span>
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert py-2 small" id="monState"></div>
+          <div class="mon-view" id="monView"></div>
+        </div>
+        <div class="modal-footer">
+          <span class="me-auto small text-secondary" id="monCount"></span>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="monPause">暂停</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="monClear">清空显示</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="/static/vendor/bootstrap.bundle.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

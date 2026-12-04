@@ -1,0 +1,28 @@
+# 构建上下文瘦身。注意 Dockerfile 只 COPY 了 requirements.txt / app/ / run.py /
+# docker/healthcheck.py，这里排除的东西本来也进不了镜像；列出来是为了让上下文
+# 更小、构建更快，同时**防止运行时数据被误烤进镜像**。
+
+# 运行时数据：绝不能被烤进镜像（库文件、WAL、备份）
+data/
+
+# 开发期验证工具与文档：不参与部署（docs/DESIGN.md §10）
+tools/
+docs/
+*.md
+
+# 构建与编排文件自身
+Dockerfile
+docker-compose.yml
+docker-compose.host.yml
+.dockerignore
+
+# 密钥：绝不能进镜像层
+.env
+
+# 版本控制与缓存
+.git/
+.gitignore
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.log

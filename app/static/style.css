@@ -1,0 +1,154 @@
+/* DTUCloudRelay 管理后台 —— 少量自定义样式，其余全部交给 Bootstrap */
+
+body {
+  font-size: 0.925rem;
+}
+
+/* 设备表格的状态圆点 */
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.dot-on {
+  background: #198754;
+  box-shadow: 0 0 0 3px rgba(25, 135, 84, 0.18);
+}
+.dot-off {
+  background: #adb5bd;
+}
+
+/* 离线设备整行淡化 */
+.row-offline {
+  opacity: 0.55;
+}
+
+/* 配置页的生效方式角标 */
+.reload-badge {
+  font-size: 0.62rem;
+  vertical-align: middle;
+  font-weight: 400;
+}
+
+/* ------------------------------------------------------------------ */
+/* 日志视图                                                             */
+/* ------------------------------------------------------------------ */
+.log-view {
+  height: calc(100vh - 240px);
+  min-height: 320px;
+  overflow-y: auto;
+  background: #16181d;
+  color: #d6d9df;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.log-row {
+  display: flex;
+  gap: 10px;
+  padding: 1px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+}
+
+.log-ts {
+  color: #6c757d;
+  flex: 0 0 150px;
+}
+
+.log-level {
+  flex: 0 0 54px;
+  font-weight: 600;
+}
+
+.log-cat {
+  flex: 0 0 96px;
+  color: #7aa2f7;
+}
+
+.log-dev {
+  flex: 0 0 130px;
+  color: #9ece6a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-msg {
+  flex: 1 1 auto;
+}
+
+/* 级别配色 */
+.log-debug .log-level { color: #6c757d; }
+.log-debug .log-msg   { color: #8b9199; }
+.log-info  .log-level { color: #58a6ff; }
+.log-warn  .log-level { color: #e3b341; }
+.log-warn  .log-msg   { color: #e8d49a; }
+.log-error .log-level { color: #ff7b72; }
+.log-error .log-msg   { color: #ffb3ae; }
+.log-error            { background: rgba(248, 81, 73, 0.07); }
+
+/* 窄屏下隐藏次要列，避免日志换行错乱 */
+@media (max-width: 768px) {
+  .log-dev { display: none; }
+  .log-ts  { flex-basis: 118px; }
+}
+
+/* ------------------------------------------------------------------ */
+/* 报文监测弹窗                                                         */
+/* ------------------------------------------------------------------ */
+.mon-view {
+  height: 46vh;
+  min-height: 220px;
+  overflow-y: auto;
+  background: #16181d;
+  color: #d6d9df;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.mon-row {
+  display: flex;
+  gap: 10px;
+  padding: 1px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+}
+
+.mon-ts {
+  color: #6c757d;
+  flex: 0 0 100px;
+}
+
+.mon-size {
+  color: #9ece6a;
+  flex: 0 0 62px;
+  text-align: right;
+}
+
+/* 十六进制：按字节分组（xx xx xx），便于肉眼对帧 */
+.mon-hex {
+  flex: 1 1 auto;
+  word-break: break-all;
+  color: #c8ccd4;
+}
+
+.mon-empty {
+  color: #6c757d;
+  text-align: center;
+  padding: 24px 0;
+}
+
+.mon-truncated {
+  color: #e3b341;
+  flex: 0 0 auto;
+}

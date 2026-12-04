@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · DTU 云端透传管理后台</title>
+<!--
+  这个页面必须**完全自包含**：样式内联，不引用 /static/* 下的任何东西。
+  理由：认证中间件包住了 /static/*，而未登录时那些资源会 302 到本页 ——
+  一旦这里也去引 /static/style.css，就得到一个"登录页自己也要先登录"的死循环。
+  （index.html 的 Bootstrap 本地副本同理不能在这里用。）
+-->
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: #f1f3f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+                 Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: #212529;
+  }
+  .card {
+    width: 100%;
+    max-width: 380px;
+    background: #fff;
+    border: 1px solid #dee2e6;
+    border-radius: 10px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, .06);
+    padding: 28px 26px 24px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 4px;
+  }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #0d6efd;
+    box-shadow: 0 0 0 4px rgba(13, 110, 253, .15);
+  }
+  h1 { font-size: 1.15rem; margin: 0; font-weight: 600; }
+  .sub { color: #6c757d; font-size: .82rem; margin: 0 0 22px; }
+  label { display: block; font-size: .84rem; margin-bottom: 5px; color: #495057; }
+  input {
+    width: 100%;
+    padding: 9px 11px;
+    font-size: .92rem;
+    border: 1px solid #ced4da;
+    border-radius: 6px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input:focus { border-color: #86b7fe; box-shadow: 0 0 0 3px rgba(13, 110, 253, .18); }
+  .field { margin-bottom: 15px; }
+  button {
+    width: 100%;
+    padding: 10px;
+    font-size: .95rem;
+    font-weight: 500;
+    color: #fff;
+    background: #0d6efd;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  button:hover:not(:disabled) { background: #0b5ed7; }
+  button:disabled { background: #6ea8fe; cursor: default; }
+  .alert {
+    display: none;
+    padding: 9px 11px;
+    border-radius: 6px;
+    font-size: .84rem;
+    margin-bottom: 15px;
+    line-height: 1.5;
+  }
+  .alert-danger { display: block; background: #f8d7da; border: 1px solid #f5c2c7; color: #842029; }
+  .alert-warn   { display: block; background: #fff3cd; border: 1px solid #ffecb5; color: #664d03; }
+  .foot {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid #e9ecef;
+    color: #868e96;
+    font-size: .76rem;
+    line-height: 1.6;
+  }
+  code {
+    background: #f1f3f5;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: .93em;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>DTU 云端双向透传</h1>
+    </div>
+    <p class="sub">管理后台登录</p>
+
+    <div class="alert alert-danger" id="errBox" role="alert"></div>
+
+    <form id="loginForm" autocomplete="on">
+      <div class="field">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" autofocus required>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" id="submitBtn">登录</button>
+    </form>
+
+    <div class="foot">
+      用户名与密码在后台「系统配置 → Web 管理」里设置，也可用环境变量
+      <code>DTURELAY_WEB_USERNAME</code> / <code>DTURELAY_WEB_PASSWORD</code> 指定。
+    </div>
+  </div>
+
+<script>
+'use strict';
+
+/* 登录页脚本。刻意不依赖 app.js —— 那个文件在 /static/ 下，未登录时取不到。 */
+
+//: 登录成功后跳回原页面。**必须校验**：只允许站内绝对路径。
+//: 不校验的话 ?next=https://evil.example 会把这个页面变成开放重定向，
+//: 而它带着一个用户刚输过密码的域名，是最典型的钓鱼跳板。
+function safeNext(raw) {
+  if (!raw) return '/';
+  if (!raw.startsWith('/')) return '/';
+  if (raw.startsWith('//')) return '/';   // 协议相对 URL（//evil.example）
+  if (raw.startsWith('/\\')) return '/';  // 某些浏览器把 /\ 也当协议相对
+  return raw;
+}
+
+const params = new URLSearchParams(location.search);
+const next = safeNext(params.get('next'));
+
+const errBox = document.getElementById('errBox');
+const form = document.getElementById('loginForm');
+const submitBtn = document.getElementById('submitBtn');
+
+function showError(text, warn) {
+  errBox.textContent = text;
+  errBox.className = 'alert ' + (warn ? 'alert-warn' : 'alert-danger');
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  errBox.className = 'alert alert-danger';
+  errBox.style.display = 'none';
+  submitBtn.disabled = true;
+  submitBtn.textContent = '登录中…';
+
+  try {
+    const resp = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('username').value,
+        password: document.getElementById('password').value,
+      }),
+    });
+    let body = null;
+    try { body = await resp.json(); } catch (err) { body = null; }
+
+    if (resp.ok && body && body.ok) {
+      location.href = next;
+      return;
+    }
+    // 429 是限速锁定 —— 用警告色，跟"密码错了"区分开，否则用户会一直重试
+    showError((body && body.error) || ('登录失败（HTTP ' + resp.status + '）'),
+              resp.status === 429);
+  } catch (err) {
+    showError('无法连接服务：' + err.message);
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = '登录';
+  }
+});
+</script>
+</body>
+</html>
